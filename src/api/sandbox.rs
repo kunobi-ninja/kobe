@@ -3855,9 +3855,18 @@ async fn create_sandbox_lease_until_inner<B: ClusterBackend>(
             ),
         );
     }
-    match crate::api::routes::resolve_create_pool_kind(&state, &request.pool).await {
-        Err(error) => return sandbox_infra_error("Unable to read pool", error),
-        Ok(crate::api::routes::CreatePoolKind::Cluster) => {
+    let pool_kind = await_admission_stage_until(
+        active_admission_deadline,
+        &state.shutdown,
+        crate::api::routes::resolve_create_pool_kind(&state, &request.pool),
+    )
+    .await;
+    match pool_kind {
+        Err(error) => {
+            return sandbox_infra_error("Sandbox lease admission preflight was interrupted", error);
+        }
+        Ok(Err(error)) => return sandbox_infra_error("Unable to read pool", error),
+        Ok(Ok(crate::api::routes::CreatePoolKind::Cluster)) => {
             return crate::api::routes::create_lease(
                 State(state),
                 identity,
@@ -3872,7 +3881,7 @@ async fn create_sandbox_lease_until_inner<B: ClusterBackend>(
             )
             .await;
         }
-        Ok(crate::api::routes::CreatePoolKind::Ambiguous) => {
+        Ok(Ok(crate::api::routes::CreatePoolKind::Ambiguous)) => {
             return sandbox_error_with_reason(
                 StatusCode::CONFLICT,
                 format!(
@@ -3883,10 +3892,10 @@ async fn create_sandbox_lease_until_inner<B: ClusterBackend>(
                 ApiErrorReason::WrongResourceKind,
             );
         }
-        Ok(
+        Ok(Ok(
             crate::api::routes::CreatePoolKind::Sandbox
             | crate::api::routes::CreatePoolKind::Missing,
-        ) => {}
+        )) => {}
     }
     // FIRST operation that touches shared state, deliberately. Once admitted
     // by this limiter, the attempt spends its token even if a later pool,
@@ -12144,7 +12153,8 @@ mod tests {
         let server = MockServer::start().await;
         mount_sandbox_crds(&server).await;
         let state = test_state(&server);
-        let trigger = state.shutdown.clone();
+        let shutdown = state.shutdown.clone();
+        let trigger = shutdown.clone();
         Mock::given(method("GET"))
             .and(path(
                 "/apis/kobe.kunobi.ninja/v1alpha1/namespaces/test-ns/sandboxpools/agent-small",
@@ -12175,6 +12185,10 @@ mod tests {
         .await
         .expect("shutdown must stop a stalled pool read");
 
+        assert!(
+            shutdown.is_cancelled(),
+            "the stalled pool read must be reached"
+        );
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
         assert!(
             server

@@ -497,9 +497,17 @@ mod tests {
         let hub = IrohSessionHub::default();
         let (ticket, rx) = hub.mint();
 
+        let port = server
+            .bound_sockets()
+            .into_iter()
+            .find(std::net::SocketAddr::is_ipv4)
+            .expect("server bound an IPv4 socket")
+            .port();
+        let loopback = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+        let server_addr = iroh::EndpointAddr::new(server.id()).with_ip_addr(loopback);
         let accept = tokio::spawn(accept_loop(server.clone(), hub));
         let conn = client
-            .connect(server.addr(), KOBE_SANDBOX_ALPN)
+            .connect(server_addr, KOBE_SANDBOX_ALPN)
             .await
             .expect("dial");
         let (mut send, _recv) = conn.open_bi().await.expect("open_bi");
