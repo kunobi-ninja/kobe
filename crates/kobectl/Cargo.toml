@@ -75,7 +75,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring"] }
 url = "2"
 # Keep browser login and patched JWT crypto without enabling aws-lc TLS:
 # Windows cross-builds use the ring provider installed by the CLI.
-kunobi-auth = { version = "1.1", default-features = false, features = [
+kunobi-auth = { version = "2.0.0", default-features = false, features = [
   "browser-login-core",
   "rust_crypto",
 ] }
